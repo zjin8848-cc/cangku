@@ -1,9 +1,65 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace ModelManager;
 
 static class Deployments
 {
+    static readonly string[] GroupedLlamaFlags =
+        ["--spec-type", "--spec-draft-n-max", "--cache-type-k", "--cache-type-v", "-cmoe", "--cpu-moe",
+         "--n-cpu-moe", "--moe-cache-mib", "--moe-cache-cpu-share"];
+
+    public static bool NormalizeLegacyLlamaArgs(Model model)
+    {
+        if (model.Backend != "llama-server") return false;
+        var normalized = new List<string>();
+        bool changed = false;
+        foreach (string argument in model.Args)
+        {
+            string trimmed = argument.Trim();
+            if (!GroupedLlamaFlags.Any(flag => trimmed.StartsWith(flag + " ", StringComparison.OrdinalIgnoreCase)))
+            {
+                normalized.Add(argument);
+                continue;
+            }
+
+            string[] groups = Regex.Split(trimmed, @"\s+(?=(?:--[A-Za-z]|-[A-Za-z]))");
+            if (groups.Length < 2)
+            {
+                normalized.Add(argument);
+                continue;
+            }
+            foreach (string group in groups)
+            {
+                int separator = group.IndexOfAny([' ', '\t']);
+                if (separator < 0) normalized.Add(group);
+                else
+                {
+                    normalized.Add(group[..separator]);
+                    string value = group[(separator + 1)..].Trim();
+                    if (value.Length > 0) normalized.Add(value);
+                }
+            }
+            changed = true;
+        }
+
+        if (changed) model.Args = normalized.ToArray();
+
+        bool hasMmprojFlag = model.Args.Any(argument => argument.Equals("--mmproj", StringComparison.OrdinalIgnoreCase));
+        if (!hasMmprojFlag)
+        {
+            int projection = Array.FindIndex(model.Args, argument =>
+                Path.GetFileName(argument).StartsWith("mmproj", StringComparison.OrdinalIgnoreCase) &&
+                Path.GetExtension(argument).Equals(".gguf", StringComparison.OrdinalIgnoreCase));
+            if (projection >= 0)
+            {
+                model.Args = [.. model.Args[..projection], "--mmproj", .. model.Args[projection..]];
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     static string[] ContextFlags(string backend) =>
         backend == "llama-server" ? ["--ctx-size", "-c"] : ["--max-context"];
     public static bool SupportsContext(string backend) => backend is "Strata" or "PolyStrata" or "llama-server";

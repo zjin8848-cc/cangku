@@ -24,13 +24,16 @@ sealed partial class MainWindow : Form
         var existing = Data.Read<Catalog>(Data.Db);
         catalog = existing ?? new Catalog { Models = Deployments.Local().ToList() };
         int configured = 0;
+        bool normalizedArgs = false;
         foreach (var model in catalog.Models)
         {
+            if (Deployments.NormalizeLegacyLlamaArgs(model)) normalizedArgs = true;
             try { if (Deployments.ConfigureImportedGguf(model)) configured++; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
         if (configured > 0) notice.Text = $"已为 {configured} 个已入库的 GGUF 补齐 llama-server 配置。";
-        if (existing == null || configured > 0) Save();
+        if (normalizedArgs) notice.Text = "已修复旧版中合并保存的 llama-server 参数。";
+        if (existing == null || configured > 0 || normalizedArgs) Save();
         Text = "本地模型管理器";
         Font = new("Microsoft YaHei UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
